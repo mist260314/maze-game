@@ -9,14 +9,18 @@ import { keysHeld, exploredCount } from './world.js';
 import { isMuted } from './audio.js';
 
 const particles = [];
+const ripples = [];
 let darkness = null;
 
 export function spawnParticles(events, game) {
   for (const e of events) {
-    if (e.type === 'key' || e.type === 'flask') {
+    if (e.type === 'ripple') {
+      ripples.push({ x: e.x, y: e.y, t: e.age || 0, life: 0.65, color: '255,255,255', maxR: 1.5 });
+    } else if (e.type === 'key' || e.type === 'flask') {
       burst(e.x, e.y, e.type === 'key' ? '#ffd75e' : '#ffb347', 26, 2.2);
+      if (e.type === 'key') ripples.push({ x: e.x, y: e.y, t: e.age || 0, life: 0.9, color: '255,215,94', maxR: 2.6 });
     } else if (e.type === 'wallshift' || e.type === 'wallwarn') {
-      burst(e.fx + 0.5, e.fy + 0.5, '#9aa7c7', 30, 1.4);
+      burst(e.fx + 0.5, e.fy + 0.5, '#9aa7c7', 46, 1.7);
     } else if (e.type === 'caught' || e.type === 'flameout') {
       burst(game.player.x, game.player.y, '#ff5a4e', 40, 3);
     } else if (e.type === 'depthclear' || e.type === 'win') {
@@ -72,16 +76,24 @@ export function draw(ctx, W, H, game, now, dt) {
   drawPlayer(ctx, game, X, Y, tile, now);
   drawParticles(ctx, X, Y, tile, dt);
   drawDarkness(ctx, W, H, game, X, Y, tile, now);
+  for (const w of game.wardens) drawWardenCone(ctx, game, w, X, Y, tile, now);
+  drawRipples(ctx, X, Y, tile, dt);
+  drawKeyPointer(ctx, game, X, Y, tile, now);
+  drawDouseArc(ctx, game, X, Y, tile);
+  for (const w of game.wardens) drawWardenMarker(ctx, w, X, Y, tile, now);
+  if (game.douseFlash > 0) {
+    ctx.fillStyle = `rgba(0,0,10,${game.douseFlash * 0.45})`;
+    ctx.fillRect(0, 0, W, H);
+  }
   drawDetectionRing(ctx, W, game, X, Y, tile, now);
   if (game.flash > 0) {
     ctx.fillStyle = `rgba(255,60,40,${game.flash * 0.28})`;
     ctx.fillRect(0, 0, W, H);
   }
   if (game.state !== 'title') drawHud(ctx, W, H, game, now);
-  else drawControlsBar(ctx, W, H);
   drawMinimap(ctx, W, game, now);
   if (game.messageT > 0 && game.state === 'play') drawMessage(ctx, W, H, game);
-  if (game.state === 'title') drawTitle(ctx, W, H, game, now);
+  if (game.state === 'title') { drawTitle(ctx, W, H, game, now); drawControlsBar(ctx, W, H, game); }
   if (game.state === 'clear') drawClear(ctx, W, H, game);
   if (game.state === 'win') drawEnd(ctx, W, H, game, true);
   if (game.state === 'over') drawEnd(ctx, W, H, game, false);
@@ -113,15 +125,39 @@ function drawMaze(ctx, game, X, Y, tile, now) {
           ctx.stroke();
         }
       } else {
-        // Stone wall block with a lit top face and dark base.
+        // Pseudo-2.5D wall: dark front face, raised top face offset up
+        // with a 1px highlight edge, so blocks read as standing stone.
         const v = Math.floor(h * 16);
-        ctx.fillStyle = `rgb(${52 + v},${66 + v},${104 + v})`;
+        const lift = tile * 0.17;
+        ctx.fillStyle = `rgb(${38 + v},${48 + v},${80 + v})`; // front face
         ctx.fillRect(px, py, tile + 1, tile + 1);
-        ctx.fillStyle = `rgb(${92 + v},${110 + v},${156 + v})`;
-        ctx.fillRect(px + 2, py + 2, tile - 4, tile * 0.34);
-        ctx.fillStyle = 'rgba(10,13,28,0.65)';
-        ctx.fillRect(px, py + tile * 0.82, tile + 1, tile * 0.18);
-        ctx.strokeStyle = 'rgba(6,8,18,0.8)';
+        ctx.fillStyle = 'rgba(8,10,24,0.55)';
+        ctx.fillRect(px, py + tile * 0.8, tile + 1, tile * 0.2 + 1);
+        // Brick seams on the front face.
+        ctx.strokeStyle = 'rgba(10,13,28,0.5)'; ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px, py + tile * 0.55); ctx.lineTo(px + tile, py + tile * 0.55);
+        ctx.moveTo(px + tile * (0.3 + h * 0.4), py + tile * 0.34);
+        ctx.lineTo(px + tile * (0.3 + h * 0.4), py + tile * 0.55);
+        ctx.stroke();
+        // Top face only where the block meets open floor above: a lifted
+        // cap with a lit edge, so wall masses read as standing stone
+        // instead of striped planks.
+        const exposed = y === 0 || grid[(y - 1) * size + x] === 0;
+        if (exposed) {
+          ctx.fillStyle = `rgb(${88 + v},${104 + v},${150 + v})`;
+          ctx.fillRect(px + 1, py - lift, tile - 1, tile * 0.52);
+          ctx.fillStyle = `rgb(${122 + v},${140 + v},${190 + v})`;
+          ctx.fillRect(px + 1, py - lift, tile - 1, 2);
+          ctx.fillStyle = 'rgba(255,214,140,0.18)';
+          ctx.fillRect(px + 1, py - lift + 2, tile - 1, 1);
+          ctx.strokeStyle = 'rgba(6,8,18,0.85)';
+          ctx.strokeRect(px + 0.5, py - lift + 0.5, tile - 1, tile * 0.52);
+        } else {
+          ctx.fillStyle = `rgb(${52 + v},${64 + v},${102 + v})`;
+          ctx.fillRect(px + 1, py + 1, tile - 1, tile * 0.3);
+        }
+        ctx.strokeStyle = 'rgba(6,8,18,0.85)';
         ctx.strokeRect(px + 0.5, py + 0.5, tile - 1, tile - 1);
         if (h > 0.7) { // mossy fleck
           ctx.fillStyle = 'rgba(64,120,84,0.5)';
@@ -215,12 +251,27 @@ function drawFlask(ctx, f, X, Y, tile, now) {
 function drawWallWarn(ctx, game, X, Y, tile, now) {
   const m = game.wallWarn;
   const jx = (Math.random() - 0.5) * 3, jy = (Math.random() - 0.5) * 3;
-  ctx.strokeStyle = `rgba(255,190,90,${0.55 + Math.sin(now * 14) * 0.35})`;
+  const pulse = 0.55 + Math.sin(now * 14) * 0.4;
+  ctx.strokeStyle = `rgba(255,190,90,${pulse})`;
   ctx.lineWidth = 3;
   ctx.setLineDash([7, 5]);
   ctx.strokeRect(X(m.fx) + 3 + jx, Y(m.fy) + 3 + jy, tile - 6, tile - 6);
   ctx.setLineDash([]);
-  if (Math.random() < 0.5) burst(m.fx + Math.random(), m.fy + 0.2, '#9aa7c7', 1, 0.5);
+  // Glowing red cracks spider across the block about to slide.
+  const cx = X(m.fx + 0.5) + jx, cy = Y(m.fy + 0.5) + jy;
+  ctx.strokeStyle = `rgba(255,70,50,${0.45 + pulse * 0.55})`;
+  ctx.shadowColor = 'rgba(255,60,40,0.9)'; ctx.shadowBlur = 9 * pulse;
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + hash2(m.fx, m.fy + i) * 0.8;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * tile * 0.26, cy + Math.sin(a) * tile * 0.22);
+    ctx.lineTo(cx + Math.cos(a + 0.5) * tile * 0.46, cy + Math.sin(a + 0.5) * tile * 0.4);
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  if (Math.random() < 0.7) burst(m.fx + Math.random(), m.fy + 0.2, '#c7b299', 2, 0.6);
 }
 
 function drawWallAnim(ctx, game, X, Y, tile) {
@@ -333,12 +384,6 @@ function drawWarden(ctx, w, X, Y, tile, now) {
   // Brass key-ring at the belt: these were lantern-bearers once.
   ctx.strokeStyle = '#c9a44a'; ctx.lineWidth = Math.max(2, tile * 0.035);
   ctx.beginPath(); ctx.arc(cx + tile * 0.2, cy + tile * 0.08 - bob, tile * 0.07, 0, 7); ctx.stroke();
-  if (w.alert > 0.25 || w.state === 'search') {
-    ctx.fillStyle = w.state === 'chase' ? '#ff5a4e' : '#ffb340';
-    ctx.font = `900 ${tile * 0.42}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.fillText(w.state === 'chase' ? '!' : '?', cx, cy - tile * 0.66 - bob + Math.sin(now * 6) * 2);
-  }
 }
 
 function drawParticles(ctx, X, Y, tile, dt) {
@@ -352,6 +397,137 @@ function drawParticles(ctx, X, Y, tile, dt) {
     ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), Math.max(1.5, p.r * tile), 0, 7); ctx.fill();
   }
   ctx.globalAlpha = 1;
+}
+
+
+// DDA raycast visibility polygon: 240 rays from the lantern, each walked
+// through the grid until it strikes a wall face. The polygon is the true
+// lit area — walls throw long shadows behind them.
+function visibilityPolygon(game, maxDist) {
+  const { grid, size, player } = game;
+  const pts = [];
+  const RAYS = 240;
+  for (let i = 0; i < RAYS; i++) {
+    const a = (i / RAYS) * Math.PI * 2;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    let mx = Math.floor(player.x), my = Math.floor(player.y);
+    const stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1;
+    const tdx = Math.abs(1 / (dx || 1e-9)), tdy = Math.abs(1 / (dy || 1e-9));
+    let tmx = ((dx > 0 ? mx + 1 - player.x : player.x - mx)) * tdx;
+    let tmy = ((dy > 0 ? my + 1 - player.y : player.y - my)) * tdy;
+    let t = maxDist;
+    for (let guard = 0; guard < 64; guard++) {
+      if (tmx < tmy) { t = tmx; tmx += tdx; mx += stepX; }
+      else { t = tmy; tmy += tdy; my += stepY; }
+      if (t >= maxDist) { t = maxDist; break; }
+      if (isWall(grid, size, mx, my)) break;
+    }
+    pts.push([player.x + dx * t, player.y + dy * t]);
+  }
+  return pts;
+}
+function tracePolygon(ctx, pts, X, Y) {
+  ctx.beginPath();
+  pts.forEach(([wx, wy], i) => {
+    if (i === 0) ctx.moveTo(X(wx), Y(wy)); else ctx.lineTo(X(wx), Y(wy));
+  });
+  ctx.closePath();
+}
+
+// Directional alert cone: where the warden is looking, tinted by state.
+function drawWardenCone(ctx, game, w, X, Y, tile, now) {
+  if (game.state === 'title') return;
+  const cx = X(w.x), cy = Y(w.y);
+  const chase = w.state === 'chase', search = w.state === 'search';
+  const range = (chase ? 3.6 : 3.1) * tile;
+  const half = 0.52;
+  const flick = 0.9 + Math.sin(now * 7 + w.x) * 0.1;
+  const grad = ctx.createRadialGradient(cx, cy, tile * 0.2, cx, cy, range);
+  const rgb = chase ? '255,70,50' : search ? '255,170,60' : '255,214,130';
+  grad.addColorStop(0, `rgba(${rgb},${(chase ? 0.34 : 0.22) * flick})`);
+  grad.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, range, w.heading - half, w.heading + half);
+  ctx.closePath(); ctx.fill();
+  // Small near-sense circle: even doused, do not touch them.
+  ctx.strokeStyle = `rgba(${rgb},0.4)`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(cx, cy, tile * 0.95, 0, 7); ctx.stroke();
+}
+
+function drawWardenMarker(ctx, w, X, Y, tile, now) {
+  const chase = w.state === 'chase';
+  if (!chase && w.state !== 'search' && !(w.stun > 0)) return;
+  const pop = 1 + Math.max(0, Math.sin(now * 10)) * 0.18;
+  ctx.fillStyle = chase ? '#ff5a4e' : '#ffb340';
+  ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
+  ctx.font = `900 ${tile * 0.46 * pop}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText(chase ? '!' : '?', X(w.x), Y(w.y) - tile * 0.72 + Math.sin(now * 6) * 2);
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'left';
+}
+
+function drawRipples(ctx, X, Y, tile, dt) {
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i];
+    r.t += dt;
+    if (r.t >= r.life) { ripples.splice(i, 1); continue; }
+    const f = r.t / r.life;
+    for (let ring = 0; ring < 2; ring++) {
+      const rf = f - ring * 0.18;
+      if (rf <= 0) continue;
+      ctx.strokeStyle = `rgba(${r.color},${(1 - rf) * 0.55})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(X(r.x), Y(r.y) + tile * 0.3, rf * r.maxR * tile, rf * r.maxR * tile * 0.42, 0, 0, 7);
+      ctx.stroke();
+    }
+  }
+}
+
+// A golden firefly drifts at the lantern's rim toward the nearest key.
+function drawKeyPointer(ctx, game, X, Y, tile, now) {
+  if (game.state !== 'play') return;
+  const p = game.player;
+  const key = game.keys.filter((k) => !k.taken)
+    .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+  if (!key) return;
+  const d = Math.hypot(key.x - p.x, key.y - p.y);
+  if (d < 1.6) return;
+  const a = Math.atan2(key.y - p.y, key.x - p.x) + Math.sin(now * 2.4) * 0.14;
+  const rim = Math.min(d - 0.4, lanternRadius(p.oil, p.lit) * 0.92);
+  const fx = X(p.x + Math.cos(a) * rim), fy = Y(p.y + Math.sin(a) * rim) + Math.sin(now * 3.1) * 3;
+  const glow = ctx.createRadialGradient(fx, fy, 1, fx, fy, tile * 0.34);
+  glow.addColorStop(0, 'rgba(255,220,120,0.95)');
+  glow.addColorStop(1, 'rgba(255,190,70,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(fx, fy, tile * 0.34, 0, 7); ctx.fill();
+  ctx.fillStyle = '#fff3cf';
+  ctx.beginPath(); ctx.arc(fx, fy, 2.6, 0, 7); ctx.fill();
+  // Tiny chevron beyond the firefly, pointing onward.
+  ctx.strokeStyle = 'rgba(255,215,120,0.8)'; ctx.lineWidth = 2.5;
+  const chx = fx + Math.cos(a) * tile * 0.3, chy = fy + Math.sin(a) * tile * 0.3;
+  ctx.beginPath();
+  ctx.moveTo(chx - Math.cos(a - 0.7) * 8, chy - Math.sin(a - 0.7) * 8);
+  ctx.lineTo(chx, chy);
+  ctx.lineTo(chx - Math.cos(a + 0.7) * 8, chy - Math.sin(a + 0.7) * 8);
+  ctx.stroke();
+}
+
+// Douse cooldown as an arc sweeping around the bearer's feet.
+function drawDouseArc(ctx, game, X, Y, tile) {
+  const p = game.player;
+  if (p.douseCd <= 0 || game.state !== 'play') return;
+  const frac = 1 - p.douseCd / 3;
+  ctx.strokeStyle = 'rgba(160,190,255,0.85)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.ellipse(X(p.x), Y(p.y) + tile * 0.36, tile * 0.42, tile * 0.18, 0,
+    -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+  ctx.stroke();
 }
 
 function drawDarkness(ctx, W, H, game, X, Y, tile, now) {
@@ -370,21 +546,31 @@ function drawDarkness(ctx, W, H, game, X, Y, tile, now) {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       if (!explored[y * size + x]) continue;
-      d.fillStyle = 'rgba(0,0,0,0.42)';
+      d.fillStyle = 'rgba(0,0,0,0.30)';
       d.fillRect(X(x), Y(y), tile + 1, tile + 1);
     }
   }
-  // The lantern radius itself, flickering.
+  // The lantern light, occluded by walls: a DDA visibility polygon
+  // filled with the flickering radial falloff, so corridors bend the
+  // light and wall backs stay in true shadow.
   const flicker = p.lit ? 1 + Math.sin(now * 9) * 0.02 + Math.sin(now * 23) * 0.015 : 1;
-  const r = lanternRadius(p.oil, p.lit) * tile * flicker;
+  const rTiles = lanternRadius(p.oil, p.lit) * flicker;
+  const r = rTiles * tile;
   const cx = X(p.x), cy = Y(p.y);
+  const poly = visibilityPolygon(game, rTiles);
   const grad = d.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
   grad.addColorStop(0, 'rgba(0,0,0,1)');
-  grad.addColorStop(0.55, 'rgba(0,0,0,0.96)');
-  grad.addColorStop(0.85, 'rgba(0,0,0,0.55)');
+  grad.addColorStop(0.55, 'rgba(0,0,0,0.97)');
+  grad.addColorStop(0.85, 'rgba(0,0,0,0.6)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   d.fillStyle = grad;
-  d.beginPath(); d.arc(cx, cy, r, 0, 7); d.fill();
+  tracePolygon(d, poly, X, Y); d.fill();
+  // Soft spill just past the polygon edge so wall faces catch light.
+  const spill = d.createRadialGradient(cx, cy, r * 0.3, cx, cy, r * 1.04);
+  spill.addColorStop(0, 'rgba(0,0,0,0.22)');
+  spill.addColorStop(1, 'rgba(0,0,0,0)');
+  d.fillStyle = spill;
+  d.beginPath(); d.arc(cx, cy, r * 1.04, 0, 7); d.fill();
   // Exit and key glows pierce the dark a little: worth finding.
   const pierce = (wx, wy, rad, alpha) => {
     const g = d.createRadialGradient(X(wx), Y(wy), 1, X(wx), Y(wy), rad);
@@ -397,24 +583,32 @@ function drawDarkness(ctx, W, H, game, X, Y, tile, now) {
   for (const k of game.keys) if (!k.taken) pierce(k.x, k.y, tile * 0.6, 0.55);
   d.globalCompositeOperation = 'source-over';
   ctx.drawImage(darkness, 0, 0);
-  // Warm tint inside the light.
+  // Warm tint inside the occluded light, plus a lit rim where the
+  // light dies against stone.
   if (p.lit) {
+    ctx.save();
+    tracePolygon(ctx, poly, X, Y); ctx.clip();
     const warm = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
-    warm.addColorStop(0, 'rgba(255,180,80,0.14)');
+    warm.addColorStop(0, 'rgba(255,186,92,0.20)');
+    warm.addColorStop(0.6, 'rgba(255,160,70,0.10)');
     warm.addColorStop(1, 'rgba(255,150,50,0)');
     ctx.fillStyle = warm;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    // Golden dust motes drifting in the beam.
+    for (let i = 0; i < 46; i++) {
+      const h1 = hash2(i, 31), h2 = hash2(i, 47);
+      const a = h1 * Math.PI * 2 + now * 0.06 * (h2 - 0.5);
+      const rr = ((h2 + now * 0.01 * (0.5 + h1)) % 1) * r * 0.94;
+      ctx.globalAlpha = 0.3 + h1 * 0.55;
+      ctx.fillStyle = i % 3 ? '#ffe6b0' : '#ffd75e';
+      const sz = 1.6 + h2 * 1.8;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.92 + Math.sin(now * 0.9 + i) * 3, sz, 0, 7);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
   }
-  // Dust motes in the beam.
-  ctx.fillStyle = 'rgba(255,230,180,0.55)';
-  for (let i = 0; i < 30; i++) {
-    const h1 = hash2(i, 31), h2 = hash2(i, 47);
-    const a = h1 * Math.PI * 2 + now * 0.05 * (h2 - 0.5);
-    const rr = ((h2 + now * 0.008 * (0.5 + h1)) % 1) * r * 0.92;
-    ctx.globalAlpha = 0.25 + h1 * 0.5;
-    ctx.fillRect(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.9, 2, 2);
-  }
-  ctx.globalAlpha = 1;
 }
 
 // When a warden is alerted, show the flame's detection radius: the exact
@@ -492,7 +686,7 @@ function drawHud(ctx, W, H, game, now) {
     ctx.fillText('FLAME DYING — FIND OIL', 238, 166);
   }
   // Living-wall countdown.
-  const wallFrac = 1 - game.wallTimer / WALL_SHIFT_EVERY;
+  const wallFrac = 1 - game.wallTimer / (game.wallPeriod || WALL_SHIFT_EVERY);
   ctx.fillStyle = 'rgba(8,11,24,0.72)';
   ctx.beginPath(); ctx.roundRect(16, 208, 392, 34, 9); ctx.fill();
   ctx.strokeStyle = 'rgba(150,170,220,0.3)'; ctx.stroke();
@@ -503,26 +697,48 @@ function drawHud(ctx, W, H, game, now) {
   ctx.fillRect(268, 219, 124, 7);
   ctx.fillStyle = '#8fa3d9';
   ctx.fillRect(268, 219, 124 * wallFrac, 7);
-  // Bottom controls bar.
-  ctx.fillStyle = 'rgba(5,7,15,0.78)';
-  ctx.fillRect(0, H - 40, W, 40);
-  ctx.fillStyle = '#c6d0ee';
-  ctx.font = '600 15px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(
-    `WASD / Arrows / hold mouse — move    Shift — sprint (2× oil)    Space — douse / relight    P — pause    M — ${isMuted() ? 'unmute' : 'mute'}    R — restart`,
-    W / 2, H - 15);
+  drawControlCapsules(ctx, W, H, game);
+}
+
+// Key-cap capsules instead of a text bar; once you have moved for a few
+// seconds they fade to a whisper and the maze takes the screen.
+function drawControlCapsules(ctx, W, H, game) {
+  const items = [
+    ['WASD', 'move'], ['SHIFT', 'sprint · 2× oil'], ['SPACE', 'douse / relight'],
+    ['P', 'pause'], ['M', isMuted() ? 'unmute' : 'mute'], ['R', 'restart'],
+  ];
+  const fade = game && game.state === 'play'
+    ? Math.max(0.3, 1 - Math.max(0, (game.moveTime || 0) - 4) * 0.35) : 1;
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.font = '700 12.5px system-ui, sans-serif';
+  const widths = items.map(([k, label]) =>
+    ctx.measureText(k).width + ctx.measureText(label).width + 34);
+  const total = widths.reduce((a, b) => a + b, 0) + (items.length - 1) * 10;
+  let x = W / 2 - total / 2;
+  const y = H - 38;
+  items.forEach(([k, label], i) => {
+    const w = widths[i];
+    ctx.fillStyle = 'rgba(8,11,24,0.72)';
+    ctx.beginPath(); ctx.roundRect(x, y, w, 26, 13); ctx.fill();
+    ctx.strokeStyle = 'rgba(150,170,220,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+    const kw = ctx.measureText(k).width + 12;
+    ctx.fillStyle = 'rgba(255,211,130,0.92)';
+    ctx.beginPath(); ctx.roundRect(x + 4, y + 4, kw, 18, 6); ctx.fill();
+    ctx.fillStyle = '#2a1a05';
+    ctx.textAlign = 'center';
+    ctx.fillText(k, x + 4 + kw / 2, y + 17.5);
+    ctx.fillStyle = '#c6d0ee';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, x + kw + 10, y + 17.5);
+    x += w + 10;
+  });
+  ctx.restore();
   ctx.textAlign = 'left';
 }
 
-function drawControlsBar(ctx, W, H) {
-  ctx.fillStyle = 'rgba(5,7,15,0.78)';
-  ctx.fillRect(0, H - 40, W, 40);
-  ctx.fillStyle = '#c6d0ee';
-  ctx.font = '600 15px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('WASD / Arrows / hold mouse — move    Shift — sprint (2x oil)    Space — douse / relight    P — pause    M — mute    R — restart', W / 2, H - 15);
-  ctx.textAlign = 'left';
+function drawControlsBar(ctx, W, H, game) {
+  drawControlCapsules(ctx, W, H, game);
 }
 
 function drawMinimap(ctx, W, game, now) {
@@ -615,7 +831,7 @@ function drawTitle(ctx, W, H, game, now) {
     '🔑  Find 3 brass keys in each depth, then reach the green EXIT.',
     '🪔  Oil burns down: a tall flame sees far, but wardens sense it sooner.',
     '🌑  Space douses the lamp — blind, but the wardens lose your trail.',
-    '🧱  Every 25s a wall slides. The maze always leaves a way through.',
+    '🧱  The walls slide — first at 9s, then every 25s. Always a way through.',
     '👁  Wardens hunt your last seen tile. Caught = a lantern lost, keys kept.',
   ];
   lines.forEach((line, i) => ctx.fillText(line, 64, 336 + i * 34));
