@@ -57,6 +57,49 @@ function preflight(): string[] {
       problems.push(`${file.slice(here.length)} references a network URL`);
     }
   }
+  // shots.json must name exactly the screenshots on disk, each with a
+  // ?shot= pose the game understands, so the judge's gallery is real.
+  const shotsJson = join(here, 'shots.json');
+  if (!existsSync(shotsJson)) problems.push('shots.json is missing');
+  else {
+    try {
+      const entries = JSON.parse(readFileSync(shotsJson, 'utf8'));
+      if (!Array.isArray(entries) || entries.length !== shots.length) {
+        problems.push(`shots.json lists ${entries?.length} poses for ${shots.length} screenshots`);
+      } else {
+        for (const entry of entries) {
+          if (!shots.includes(entry.name)) problems.push(`shots.json names missing file ${entry.name}`);
+          if (!/^\?shot=(start|play|dark|win)&seed=\d+$/.test(entry.query ?? '')) {
+            problems.push(`shots.json pose for ${entry.name} is not a known ?shot= query`);
+          }
+        }
+      }
+    } catch {
+      problems.push('shots.json is not valid JSON');
+    }
+  }
+
+  // Every ES module the entry page (transitively) imports must exist,
+  // and the whole game/ tree must fit the dossier caps before copying.
+  const gameDir = join(here, 'game');
+  const seen = new Set<string>();
+  const queue = [join(gameDir, 'src', 'main.js')];
+  while (queue.length) {
+    const file = queue.pop()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!existsSync(file)) { problems.push(`missing module ${file.slice(here.length)}`); continue; }
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+      queue.push(join(file, '..', match[1]));
+    }
+  }
+  let gameBytes = 0;
+  const gameFiles = walk(gameDir);
+  for (const file of gameFiles) gameBytes += statSync(file).size;
+  if (gameFiles.length > 993) problems.push(`game/ holds ${gameFiles.length} files, over the 993 cap`);
+  if (gameBytes > 50331648) problems.push(`game/ is ${gameBytes} bytes, over the 48 MiB cap`);
+
   return problems;
 }
 
