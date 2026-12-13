@@ -5,6 +5,7 @@
 
 import { createGame, startRun, update, say, loadDepth } from './world.js';
 import { bfsPath, bfsDistances } from './maze.js';
+import { spawnParticles } from './render.js';
 
 function exploreAround(game, radius) {
   const { size } = game;
@@ -55,17 +56,39 @@ export function makeShot(name, seed) {
     const dist = bfsDistances(game.grid, game.size,
       Math.floor(game.player.x), Math.floor(game.player.y));
     let spot = null;
-    for (let y = 0; y < game.size && !spot; y++) {
+    const py0 = Math.floor(game.player.y);
+    for (let y = py0; y < game.size && !spot; y++) {
       for (let x = 0; x < game.size; x++) {
         if (dist[y * game.size + x] === 3) { spot = [x, y]; break; }
+      }
+    }
+    if (!spot) {
+      for (let y = 0; y < game.size && !spot; y++) {
+        for (let x = 0; x < game.size; x++) {
+          if (dist[y * game.size + x] === 3) { spot = [x, y]; break; }
+        }
       }
     }
     if (spot) {
       const w = game.wardens[0];
       w.x = spot[0] + 0.5; w.y = spot[1] + 0.5;
       w.state = 'chase'; w.alert = 1;
+      w.heading = Math.atan2(game.player.y - w.y, game.player.x - w.x);
       w.lastSeen = [Math.floor(game.player.x), Math.floor(game.player.y)];
     }
+    // Living wall about to slide: red cracks in frame.
+    game.wallTimer = 1.9; game.wallPeriod = 25;
+    update(game, 1 / 30, { x: 0, y: 0, sprint: false });
+    if (game.wardens[0]) {
+      const w = game.wardens[0];
+      w.state = 'chase'; w.alert = 1;
+      w.heading = Math.atan2(game.player.y - w.y, game.player.x - w.x);
+    }
+    spawnParticles([
+      { type: 'key', x: game.player.x, y: game.player.y, age: 0.32 },
+      { type: 'ripple', x: game.player.x - 0.8, y: game.player.y + 0.4, age: 0.28 },
+    ], game);
+    game.moveTime = 2;
     say(game, 'Brass key! 1 to go — and something is coming.');
     return game;
   }
@@ -75,20 +98,28 @@ export function makeShot(name, seed) {
     game.keysTotal = 1; game.score = 300; game.time = 96; game.depthTime = 96;
     game.player.oil = 54;
     game.player.lit = false;
-    game.player.douseCd = 3;
+    game.player.douseCd = 1.7; game.moveTime = 9;
     exploreAround(game, 6);
     const dist = bfsDistances(game.grid, game.size,
       Math.floor(game.player.x), Math.floor(game.player.y));
     let spot = null;
-    for (let y = 0; y < game.size && !spot; y++) {
+    for (let y = Math.floor(game.player.y); y < game.size && !spot; y++) {
       for (let x = 0; x < game.size; x++) {
         if (dist[y * game.size + x] === 2) { spot = [x, y]; break; }
+      }
+    }
+    if (!spot) {
+      for (let y = 0; y < game.size && !spot; y++) {
+        for (let x = 0; x < game.size; x++) {
+          if (dist[y * game.size + x] === 2) { spot = [x, y]; break; }
+        }
       }
     }
     if (spot) {
       const w = game.wardens[0];
       w.x = spot[0] + 0.5; w.y = spot[1] + 0.5;
       w.state = 'search'; w.alert = 0.6;
+      w.heading = Math.atan2(game.player.y - w.y, game.player.x - w.x) + 0.7;
     }
     say(game, 'Dark. Hold still, breathe slow.');
     return game;
