@@ -16,10 +16,16 @@ your oil — or your luck — runs out.
   shrinks; oil flasks refill it. A tall flame sees farther, but the wardens
   sense it from farther away. You choose, moment to moment, between seeing
   clearly and being seen.
-- **The walls are alive.** Every 25 seconds a wall segment rumbles, sheds
-  dust for 2 seconds, then slides into a neighbouring corridor — sealing
+- **The walls are alive.** Nine seconds in (then every 25 seconds) a wall
+  segment cracks with red light, sheds dust for 2 seconds, then slides
+  into a neighbouring corridor — sealing
   one route and opening another. A breadth-first search proves the exit
   and every remaining key stay reachable before any wall is allowed to move.
+- **Real shadows, readable danger.** The lantern light is a DDA-raycast
+  visibility polygon: walls throw true shadows, wardens sweep a
+  directional alert cone (? while searching, ! in chase), sprinting and
+  key pickups ripple sound across the floor, and a golden firefly at the
+  lantern's rim drifts toward the nearest key.
 - **Wardens hunt your last seen tile.** They pathfind (BFS, never through
   walls) to where your flame was last sensed, search when they lose you,
   and patrol otherwise. **Space** douses the lantern: near-total darkness,
