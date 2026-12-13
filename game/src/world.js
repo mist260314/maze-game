@@ -5,7 +5,7 @@
 
 import {
   DEPTHS, KEYS_PER_DEPTH, PLAYER_SPEED, SPRINT_MULT, DARK_SPEED_MULT,
-  PLAYER_RADIUS, WARDEN_RADIUS, WALL_SHIFT_EVERY, WALL_WARN, DOUSE_COOLDOWN,
+  PLAYER_RADIUS, WARDEN_RADIUS, WALL_SHIFT_EVERY, FIRST_WALL_SHIFT, WALL_WARN, DOUSE_COOLDOWN,
   START_LIVES, FLASK_OIL, RESPAWN_OIL, lanternRadius, detectionRadius, SCORE,
 } from './config.js';
 import {
@@ -50,6 +50,16 @@ export function loadDepth(game, depth, seed) {
     .filter(([x, y]) => dist[y * size + x] >= size * 0.55 && !(x === exit[0] && y === exit[1]))
     .sort((a, b) => dist[b[1] * size + b[0]] - dist[a[1] * size + a[0]]);
   const keys = [];
+  // First key within sight of the entrance (BFS 4-8 tiles): the opening
+  // seconds must show a goal, not just fog. Prefer a near dead end.
+  const nearEnds = deadEnds(grid, size)
+    .filter(([x, y]) => { const d = dist[y * size + x]; return d >= 4 && d <= 8; })
+    .sort((a, b) => dist[a[1] * size + a[0]] - dist[b[1] * size + b[0]]);
+  const nearFloors = floors
+    .filter(([x, y]) => { const d = dist[y * size + x]; return d >= 5 && d <= 8 && !(x === exit[0] && y === exit[1]); })
+    .sort((a, b) => dist[a[1] * size + a[0]] - dist[b[1] * size + b[0]]);
+  const firstKey = nearEnds[0] || nearFloors[0];
+  if (firstKey) keys.push({ x: firstKey[0] + 0.5, y: firstKey[1] + 0.5, tx: firstKey[0], ty: firstKey[1], taken: false });
   for (const [x, y] of ends) {
     if (keys.length >= KEYS_PER_DEPTH) break;
     if (keys.every((k) => Math.abs(k.tx - x) + Math.abs(k.ty - y) >= size * 0.45)) {
@@ -74,8 +84,14 @@ export function loadDepth(game, depth, seed) {
     flasks.push({ x: pick[0] + 0.5, y: pick[1] + 0.5, tx: pick[0], ty: pick[1], taken: false });
   }
 
-  // Wardens start far from the entrance, spread out.
+  // First warden patrols just beyond the lantern's edge (BFS 7-10 from
+  // the entrance): visible menace in the opening seconds, too far to
+  // sense a fresh flame. The rest start far and spread out.
   const wardens = [];
+  const edge = floors
+    .filter(([x, y]) => { const d = dist[y * size + x]; return d >= 7 && d <= 10 && !(x === exit[0] && y === exit[1]) && !takenTiles.has(y * size + x); })
+    .sort((a, b) => dist[a[1] * size + a[0]] - dist[b[1] * size + b[0]]);
+  if (edge.length && cfg.wardens > 0) { const pick = edge[Math.floor(rng() * edge.length)]; wardens.push(makeWarden(pick[0], pick[1])); }
   for (const [x, y] of far) {
     if (wardens.length >= cfg.wardens) break;
     if ((x === exit[0] && y === exit[1])) continue;
@@ -96,7 +112,8 @@ export function loadDepth(game, depth, seed) {
       oil: 100, lit: true, douseCd: 0, invuln: 0, stepAcc: 0,
     },
     explored: new Uint8Array(size * size),
-    wallTimer: WALL_SHIFT_EVERY, wallWarn: null, wallAnim: null,
+    wallTimer: FIRST_WALL_SHIFT, wallPeriod: FIRST_WALL_SHIFT, wallWarn: null, wallAnim: null,
+    moveTime: 0, douseFlash: 0, rippleAcc: 0,
     aiPath: null, aiRepath: 0,
   });
   markExplored(game);
@@ -106,7 +123,7 @@ function makeWarden(tx, ty) {
   return {
     x: tx + 0.5, y: ty + 0.5, tx, ty, path: null, pathI: 0,
     state: 'patrol', lastSeen: null, loseT: 0, repath: 0, walkPhase: 0, stun: 0,
-    facing: -1, alert: 0,
+    facing: -1, alert: 0, heading: Math.PI,
   };
 }
 
@@ -154,6 +171,7 @@ export function toggleLantern(game) {
   p.douseCd = DOUSE_COOLDOWN;
   if (!p.lit) {
     for (const w of game.wardens) if (w.state === 'chase') { w.state = 'search'; w.loseT = 0; }
+    game.douseFlash = 1;
     say(game, 'Dark. Hold still, breathe slow.');
     emit(game, 'douse');
   } else {
@@ -220,7 +238,7 @@ function updateLivingWall(game, dt) {
     }
   }
   if (game.wallTimer <= 0) {
-    game.wallTimer = WALL_SHIFT_EVERY;
+    game.wallTimer = WALL_SHIFT_EVERY; game.wallPeriod = WALL_SHIFT_EVERY;
     if (game.wallWarn) {
       // Re-validate at slide time: actors may have moved into the way.
       const move = game.wallWarn;
@@ -231,7 +249,7 @@ function updateLivingWall(game, dt) {
         game.explored[move.wy * game.size + move.wx] = 1;
         game.explored[move.fy * game.size + move.fx] = 1;
         game.wallAnim = { ...move, t: 0 };
-        game.shake = Math.max(game.shake, 0.35);
+        game.shake = Math.max(game.shake, 0.5);
         for (const w of game.wardens) w.path = null;
         game.aiPath = null;
         emit(game, 'wallshift', move);
@@ -293,6 +311,11 @@ function wardenThink(game, w, dt) {
     const speed = game.cfg.wardenSpeed * (w.state === 'chase' ? 1 : 0.62);
     moveActor(game, w, (dx / len) * speed * dt, (dy / len) * speed * dt, WARDEN_RADIUS);
     w.facing = dx < -0.01 ? -1 : dx > 0.01 ? 1 : w.facing;
+    // Smooth heading drives the alert cone; turn rate keeps it readable.
+    let dh = Math.atan2(dy, dx) - w.heading;
+    while (dh > Math.PI) dh -= Math.PI * 2;
+    while (dh < -Math.PI) dh += Math.PI * 2;
+    w.heading += dh * Math.min(1, dt * 5);
     w.walkPhase += dt * speed * 3.4;
   }
   w.tx = Math.floor(w.x); w.ty = Math.floor(w.y);
@@ -322,6 +345,7 @@ export function update(game, dt, input = { x: 0, y: 0, sprint: false }) {
   game.messageT = Math.max(0, game.messageT - dt);
   game.shake = Math.max(0, game.shake - dt * 1.6);
   game.flash = Math.max(0, game.flash - dt * 2.2);
+  game.douseFlash = Math.max(0, (game.douseFlash || 0) - dt * 6);
 
   if (game.state === 'clear') {
     game.clearT -= dt;
@@ -350,6 +374,11 @@ export function update(game, dt, input = { x: 0, y: 0, sprint: false }) {
     moveActor(game, p, dx, dy, PLAYER_RADIUS);
     if (Math.abs(move.x) > 0.05) p.facing = move.x < 0 ? -1 : 1;
     p.walkPhase += dt * speed * 3.6;
+    if (playing) game.moveTime += dt;
+    if (move.sprint && p.lit) {
+      game.rippleAcc += dt;
+      if (game.rippleAcc > 0.34) { game.rippleAcc = 0; emit(game, 'ripple', { x: p.x, y: p.y }); }
+    }
     p.stepAcc += speed * dt;
     if (p.stepAcc > 0.85) { p.stepAcc = 0; emit(game, 'step'); }
   }
