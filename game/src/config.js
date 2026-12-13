@@ -15,6 +15,7 @@ export const DARK_SPEED_MULT = 0.82;
 export const PLAYER_RADIUS = 0.31;
 export const WARDEN_RADIUS = 0.34;
 export const WALL_SHIFT_EVERY = 25;    // seconds between living-wall slides
+export const FIRST_WALL_SHIFT = 9;     // first slide comes early: the hook
 export const WALL_WARN = 2;            // seconds of dust and rumbling first
 export const DOUSE_COOLDOWN = 3;       // seconds before the lamp can toggle again
 export const START_LIVES = 3;
